@@ -190,7 +190,7 @@ if(TEST)window.__skip=s=>{skew+=s*1000};
 /* ---------- format ---------- */
 const pad=n=>String(n).padStart(2,'0');
 function clock(s){s=Math.max(0,Math.floor(s));const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=s%60;return h?`${h}:${pad(m)}:${pad(x)}`:`${m}:${pad(x)}`}
-function dur(s){s=Math.floor(s/60);if(s<1)return '<1m';const h=Math.floor(s/60),m=s%60;return h?(m?`${h}h ${m}m`:`${h}h`):`${m}m`}
+function dur(s){if(!s)return '0m';s=Math.floor(s/60);if(s<1)return '<1m';const h=Math.floor(s/60),m=s%60;return h?(m?`${h}h ${m}m`:`${h}h`):`${m}m`}
 function dayKey(t){const d=new Date(t);return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`}
 const fmtDate=t=>new Date(t).toLocaleDateString(undefined,{month:'short',day:'numeric'});
 const fmtTime=t=>new Date(t).toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'});

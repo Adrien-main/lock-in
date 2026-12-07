@@ -1,0 +1,503 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0d0d0e">
+<meta name="mobile-web-app-capable" content="yes">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<title>Lock In</title>
+<style>
+/* VOICE: quiet, personal, a gym log for focus.
+   IDEA: a camera's record screen: REC light, running counter, a contact sheet of past rolls.
+   PICTURE: the live recorder fills the first screen; past clips sit below as frames.
+   COLOUR and TYPE: charcoal night ground, chalk ink, one REC red; heavy system grotesk, tabular numbers.
+   LAYOUT: one phone column: recorder, totals, 7-day bars, session grid. */
+:root{color-scheme:light dark;--bg:light-dark(#f3f2ef,#121314);--card:light-dark(#fff,#1c1d1f);--ink:light-dark(#141414,#f1efe9);--mute:light-dark(#6b6a66,#9a9893);--line:light-dark(#e2e0da,#2c2d30);--rec:#e5322d;--recsoft:light-dark(#fde7e5,#3a1d1c);--font:"Archivo","Roboto Flex",Roboto,system-ui,-apple-system,"Segoe UI",sans-serif}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 var(--font);overflow-x:clip;font-variant-numeric:tabular-nums;-webkit-tap-highlight-color:transparent}
+.wrap{max-width:720px;margin:0 auto;padding:max(14px,env(safe-area-inset-top)) max(4vw,16px) calc(64px + env(safe-area-inset-bottom))}
+h1,h2{margin:0;line-height:1.05;font-weight:800}
+.mute{color:var(--mute)}
+button,.btn{font:inherit;font-weight:700;border:0;border-radius:14px;min-height:52px;padding:0 18px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:10px;background:var(--line);color:var(--ink);position:relative;overflow:hidden}
+button:focus-visible,.btn:focus-within,input:focus-visible{outline:3px solid var(--rec);outline-offset:2px}
+button:disabled{opacity:.5;cursor:default}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<style>
+.top{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px}
+.top h1{font-size:30px;display:flex;align-items:center;gap:10px}
+.dot{width:14px;height:14px;border-radius:50%;background:var(--rec);box-shadow:0 0 0 5px var(--recsoft);flex:none}
+.today{text-align:right;font-size:14px}
+.today b{display:block;font-size:22px;line-height:1.1}
+</style>
+<header class="top" id="top">
+  <h1><span class="dot"></span>Lock in</h1>
+  <div class="today"><b id="todayTotal">0m</b><span class="mute">today</span></div>
+</header>
+
+<style>
+.rec{background:#0d0d0e;color:#f1efe9;border-radius:22px;padding:14px;position:relative}
+.stage{position:relative;width:100%;aspect-ratio:3/4;max-height:62vh;border-radius:14px;overflow:hidden;background:radial-gradient(120% 80% at 50% 30%,#2a2b2e,#111 70%)}
+.stage video,.stage canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#000}
+.stage video.mirror{transform:scaleX(-1)}
+.stage video.fit{object-fit:contain}
+.hud{position:absolute;top:10px;left:10px;right:10px;display:flex;justify-content:space-between;align-items:center;font-size:13px;z-index:2;pointer-events:none}
+.pill{background:rgba(0,0,0,.55);border-radius:999px;padding:5px 11px;display:flex;align-items:center;gap:7px;color:#f1efe9}
+.pill i{width:9px;height:9px;border-radius:50%;background:#777}
+.live .pill i{background:var(--rec);animation:blink 1.2s infinite}
+@keyframes blink{50%{opacity:.25}}
+.clock{position:absolute;left:0;right:0;bottom:0;padding:40px 16px 14px;background:linear-gradient(transparent,rgba(0,0,0,.75));z-index:2;pointer-events:none}
+.clock b{display:block;font-size:clamp(46px,15vw,80px);line-height:1;font-weight:800;letter-spacing:-.02em}
+.clock span{font-size:14px;color:#cfccc5}
+.idle{position:absolute;inset:0;display:grid;place-content:center;text-align:center;padding:24px;gap:6px}
+.idle b{font-size:clamp(46px,15vw,76px);font-weight:800;line-height:1}
+.idle p{margin:0;color:#a9a6a0;font-size:15px}
+.field{display:block;margin:12px 2px 10px;font-size:14px;color:#a9a6a0}
+.field input{display:block;width:100%;margin-top:6px;font:inherit;font-size:16px;min-height:48px;border-radius:12px;border:1px solid #333;background:#1a1b1d;color:#f1efe9;padding:0 14px}
+.row{display:grid;gap:10px;grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+.row.one{grid-template-columns:minmax(0,1fr)}
+.go{background:var(--rec);color:#fff}
+.go b{width:14px;height:14px;border-radius:50%;background:#fff}
+.alt{background:#2a2b2e;color:#f1efe9}
+.tiny{display:flex;justify-content:space-between;gap:10px;margin-top:10px;font-size:14px}
+.tiny button,.tiny label{min-height:44px;background:none;color:#a9a6a0;font-weight:600;padding:0 4px;font-size:14px}
+.tiny label{display:inline-flex;align-items:center;position:relative;cursor:pointer}
+.tiny input[type=file]{position:absolute;inset:0;opacity:0;width:100%;cursor:pointer;font-size:0}
+.bar{height:8px;border-radius:8px;background:#2a2b2e;overflow:hidden;margin-top:12px}
+.bar i{display:block;height:100%;width:0;background:var(--rec);transition:width .2s}
+.msg{margin:10px 2px 0;font-size:14px;color:#c9c6bf;min-height:21px}
+.toast{position:absolute;left:12px;right:12px;top:52px;z-index:3;background:var(--rec);color:#fff;border-radius:12px;padding:10px 12px;font-size:14px;font-weight:600}
+.resume{background:#2a2b2e;border-radius:14px;padding:12px;margin-bottom:12px;font-size:14px}
+.resume .row{margin-top:10px}
+</style>
+<section class="rec" id="rec" aria-label="Recorder">
+  <div class="resume" id="resume" hidden>
+    <div id="resumeTxt"></div>
+    <div class="row"><button class="go" id="resumeFinish">Make the clip</button><button class="alt" id="resumeDrop">Discard</button></div>
+  </div>
+  <div class="stage" id="stage">
+    <video id="cam" playsinline muted autoplay class="mirror" hidden></video>
+    <div class="idle" id="idle">
+      <b>0:00</b>
+      <p>Hit start, put your phone down, work. You get a 10-second clip of the whole session.</p>
+    </div>
+    <div class="hud" id="hud" hidden><span class="pill"><i></i><span id="hudState">Locked in</span></span><span class="pill" id="hudLeft">Left app 0×</span></div>
+    <div class="clock" id="clock" hidden><b id="clockBig">0:00</b><span id="clockSub"></span></div>
+    <div class="toast" id="toast" hidden></div>
+  </div>
+  <div id="ctlIdle">
+    <label class="field">Working on (optional)<input type="text" id="label" maxlength="40" placeholder="Calc homework, editing, packing orders" autocomplete="off"></label>
+    <div class="row one"><button class="go" id="startBtn"><b></b>Start session</button></div>
+    <div class="tiny"><button id="flipIdle">Use back camera</button><label>Import a video<input type="file" id="pickIn" accept="video/*"></label></div>
+  </div>
+  <div id="ctlLive" hidden>
+    <div class="row" style="margin-top:12px"><button class="alt" id="pauseBtn">Take a break</button><button class="go" id="endBtn">End session</button></div>
+    <div class="tiny"><button id="flipLive">Flip camera</button><button id="dimBtn">Dim screen</button></div>
+  </div>
+  <div id="ctlDone" hidden>
+    <div class="row" style="margin-top:12px"><button class="go" id="shareNew">Save / share clip</button><button class="alt" id="newBtn">New session</button></div>
+  </div>
+  <div class="bar" id="bar" hidden><i id="barFill"></i></div>
+  <p class="msg" id="msg" role="status"></p>
+</section>
+
+<style>
+.dim{position:fixed;inset:0;background:#000;z-index:20;display:grid;place-content:center;text-align:center;color:#555;gap:8px;padding:20px;cursor:pointer}
+.dim b{font-size:56px;color:#3a3a3a;font-weight:800}
+</style>
+<div class="dim" id="dim" hidden><b id="dimClock">0:00</b><span>Still recording. Tap to wake.</span></div>
+
+<style>
+.stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:22px 0 10px}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px}
+.stat b{display:block;font-size:22px;line-height:1.15;white-space:nowrap}
+.stat span{font-size:13px;color:var(--mute)}
+@media(max-width:420px){.stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.week{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 14px 10px}
+.week h2,.list h2{font-size:20px;margin-bottom:10px}
+.cols{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px;align-items:end;height:130px}
+.col{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%;gap:4px;font-size:13px}
+.col .b{width:100%;max-width:34px;border-radius:7px 7px 3px 3px;background:var(--ink);opacity:.85;min-height:3px}
+.col.now .b{background:var(--rec);opacity:1}
+.col em{font-style:normal;color:var(--mute)}
+.col small{font-size:13px;white-space:nowrap}
+</style>
+<section class="stats" aria-label="Totals">
+  <div class="stat"><b id="sWeek">0m</b><span>this week</span></div>
+  <div class="stat"><b id="sAll">0m</b><span>all time</span></div>
+  <div class="stat"><b id="sStreak">0</b><span>day streak</span></div>
+  <div class="stat"><b id="sCount">0</b><span>sessions</span></div>
+</section>
+<section class="week"><h2>Last 7 days</h2><div class="cols" id="cols"></div></section>
+
+<style>
+.list{margin-top:24px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden;text-align:left;padding:0;min-height:0;display:block;color:var(--ink);font-weight:500;width:100%}
+.card .ph{aspect-ratio:3/4;background:#000 center/cover no-repeat;position:relative}
+.card .ph b{position:absolute;left:8px;bottom:8px;background:rgba(0,0,0,.7);color:#fff;border-radius:8px;padding:2px 8px;font-size:15px}
+.card .tx{padding:8px 10px 10px;font-size:14px;line-height:1.3}
+.card .tx span{display:block;color:var(--mute);font-size:13px}
+.empty{background:var(--card);border:1px dashed var(--line);border-radius:14px;padding:22px;text-align:center;color:var(--mute);grid-column:1/-1}
+.note{font-size:13px;color:var(--mute);margin-top:10px}
+</style>
+<section class="list">
+  <h2>Sessions</h2>
+  <div class="grid" id="grid"></div>
+  <p class="note" id="storeNote">Everything stays on this phone, in this browser. Clearing Chrome's site data deletes it.</p>
+</section>
+
+<style>
+.ov{position:fixed;inset:0;background:rgba(0,0,0,.9);display:none;flex-direction:column;align-items:center;justify-content:center;padding:16px;z-index:10;gap:12px}
+.ov.on{display:flex}
+.ov video{max-width:100%;max-height:68vh;border-radius:14px;background:#000}
+.ov .meta{color:#f1efe9;text-align:center}
+.ov .meta b{display:block;font-size:28px}
+.ov .acts{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
+.ov button{background:#2a2b2e;color:#f1efe9}
+.ov .del.arm{background:var(--rec);color:#fff}
+.ov .msg{color:#c9c6bf;margin:0}
+</style>
+<div class="ov" id="ov" role="dialog" aria-modal="true" aria-label="Session clip">
+  <video id="ovVid" controls playsinline loop muted></video>
+  <div class="meta"><b id="ovTime"></b><span id="ovSub"></span></div>
+  <div class="acts">
+    <button id="ovShare">Save / share</button>
+    <button class="del" id="ovDel">Delete</button>
+    <button id="ovClose">Close</button>
+  </div>
+  <p class="msg" id="ovMsg"></p>
+</div>
+
+</div>
+<script src="mp4-muxer.js"></script>
+<script>
+{
+const $=id=>document.getElementById(id);
+const TEST=/[?&]test\b/.test(location.search);
+const FPS=30,TL_SEC=8.8,HOLD_SEC=1.2,MAXSIDE=1280,MAXF=TEST?60:600,START_INT=1;
+let skew=0;const now=()=>Date.now()+skew;
+if(TEST)window.__skip=s=>{skew+=s*1000};
+
+/* ---------- format ---------- */
+const pad=n=>String(n).padStart(2,'0');
+function clock(s){s=Math.max(0,Math.floor(s));const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=s%60;return h?`${h}:${pad(m)}:${pad(x)}`:`${m}:${pad(x)}`}
+function dur(s){s=Math.floor(s/60);if(s<1)return '<1m';const h=Math.floor(s/60),m=s%60;return h?(m?`${h}h ${m}m`:`${h}h`):`${m}m`}
+function dayKey(t){const d=new Date(t);return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`}
+const fmtDate=t=>new Date(t).toLocaleDateString(undefined,{month:'short',day:'numeric'});
+const fmtTime=t=>new Date(t).toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'});
+const setMsg=t=>{$('msg').textContent=t};
+function setProg(p){$('bar').hidden=p==null;if(p!=null)$('barFill').style.width=(p*100).toFixed(1)+'%'}
+
+/* ---------- IndexedDB ---------- */
+const idb=new Promise((res,rej)=>{const r=indexedDB.open('lockin',1);r.onupgradeneeded=()=>{const d=r.result;d.createObjectStore('sessions',{keyPath:'id'});d.createObjectStore('frames',{keyPath:'k'}).createIndex('sid','sid')};r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
+const rq=r=>new Promise((res,rej)=>{r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
+async function store(name,mode){return (await idb).transaction(name,mode).objectStore(name)}
+const put=async(n,v)=>rq((await store(n,'readwrite')).put(v));
+const del=async(n,k)=>rq((await store(n,'readwrite')).delete(k));
+const getAll=async n=>rq((await store(n,'readonly')).getAll());
+const framesOf=async sid=>rq((await store('frames','readonly')).index('sid').getAll(sid));
+async function dropFrames(sid){const s=await store('frames','readwrite');const keys=await rq(s.index('sid').getAllKeys(sid));const s2=await store('frames','readwrite');await Promise.all(keys.map(k=>rq(s2.delete(k))))}
+try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}
+
+/* ---------- history ---------- */
+let sessions=[];
+async function loadSessions(){try{sessions=await getAll('sessions')}catch(e){sessions=[];$('storeNote').textContent='This browser is blocking storage, so sessions can\'t be saved here.'}render()}
+function render(){
+  const today=dayKey(now()),byDay={};
+  for(const s of sessions){const k=dayKey(s.start);byDay[k]=(byDay[k]||0)+s.focus}
+  const wk=new Date(now());wk.setHours(0,0,0,0);wk.setDate(wk.getDate()-((wk.getDay()+6)%7));
+  $('todayTotal').textContent=dur(byDay[today]||0);
+  $('sWeek').textContent=dur(sessions.filter(s=>s.start>=wk.getTime()).reduce((a,s)=>a+s.focus,0));
+  $('sAll').textContent=dur(sessions.reduce((a,s)=>a+s.focus,0));
+  let streak=0;const d=new Date(now());if(!byDay[today])d.setDate(d.getDate()-1);while(byDay[dayKey(d)]){streak++;d.setDate(d.getDate()-1)}
+  $('sStreak').textContent=streak;$('sCount').textContent=sessions.length;
+  const days=[];for(let i=6;i>=0;i--){const x=new Date(now());x.setDate(x.getDate()-i);days.push(x)}
+  const max=Math.max(3600,...days.map(x=>byDay[dayKey(x)]||0));
+  $('cols').innerHTML=days.map((x,i)=>{const v=byDay[dayKey(x)]||0;return `<div class="col${i===6?' now':''}"><small>${v?dur(v):''}</small><div class="b" style="height:${Math.max(3,v/max*88)}%"></div><em>${x.toLocaleDateString(undefined,{weekday:'narrow'})}</em></div>`}).join('');
+  const g=$('grid');g.textContent='';
+  if(!sessions.length){g.innerHTML='<div class="empty">No sessions yet. Your first clip shows up here.</div>';return}
+  for(const s of [...sessions].sort((a,b)=>b.end-a.end)){
+    const b=document.createElement('button');b.className='card';
+    const ph=document.createElement('div');ph.className='ph';
+    if(typeof s.poster==='string'&&s.poster.startsWith('data:image/'))ph.style.backgroundImage=`url("${s.poster}")`;
+    const t=document.createElement('b');t.textContent=dur(s.focus);ph.append(t);
+    const tx=document.createElement('div');tx.className='tx';tx.textContent=s.label||'Session';
+    const sub=document.createElement('span');sub.textContent=`${fmtDate(s.start)} · ${fmtTime(s.start)}${s.leaves?` · left ${s.leaves}×`:''}`;tx.append(sub);
+    b.append(ph,tx);b.onclick=()=>openSession(s);g.append(b);
+  }
+}
+
+/* ---------- live session ---------- */
+const AKEY='lockin.active';
+let A=null,stream=null,facing='user',tickT=null,wake=null,capBusy=false,awayAt=0,lastClip=null,toastT=null;
+const saveA=()=>{if(A){A.lastAt=now();try{localStorage.setItem(AKEY,JSON.stringify({...A,focus:focusNow(),runStart:null}))}catch(e){}}};
+const focusNow=()=>A?A.focus+(A.runStart?(now()-A.runStart)/1000:0):0;
+const cam=$('cam');
+
+async function openCam(){
+  if(stream)stream.getTracks().forEach(t=>t.stop());
+  stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:facing,width:{ideal:1280},height:{ideal:960}}});
+  cam.srcObject=stream;cam.hidden=false;cam.classList.toggle('mirror',facing==='user');
+  try{await cam.play()}catch(e){}
+  stream.getVideoTracks()[0].addEventListener('ended',()=>{if(A&&A.runStart&&!document.hidden)openCam().catch(()=>{})});
+}
+function stopCam(){if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;cam.srcObject=null;cam.hidden=true}
+async function lockScreen(){try{wake=await navigator.wakeLock.request('screen')}catch(e){wake=null}}
+function toast(t){$('toast').textContent=t;$('toast').hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>$('toast').hidden=true,5000)}
+function showMode(m){
+  $('ctlIdle').hidden=m!=='idle';$('ctlLive').hidden=m!=='live';$('ctlDone').hidden=m!=='done';
+  $('idle').hidden=m!=='idle';$('hud').hidden=$('clock').hidden=m!=='live';
+  $('rec').classList.toggle('live',m==='live'&&!!(A&&A.runStart));
+}
+
+$('startBtn').onclick=async()=>{
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){setMsg('This browser can\'t open the camera. Open the page in Chrome.');return}
+  setMsg('Opening camera…');
+  try{await openCam()}catch(e){setMsg(e&&e.name==='NotAllowedError'?'Camera blocked. Tap the lock icon in the address bar → Permissions → Camera → Allow, then try again.':'Could not open the camera.');stopCam();return}
+  try{document.documentElement.requestFullscreen&&await document.documentElement.requestFullscreen({navigationUI:'hide'})}catch(e){}
+  await lockScreen();
+  const t=now();
+  A={id:'s'+t.toString(36),startedAt:t,label:$('label').value.trim().slice(0,40),focus:0,runStart:t,away:0,leaves:0,interval:START_INT,nextCap:0,n:0,count:0,facing};
+  saveA();setMsg('');showMode('live');$('hudState').textContent='Locked in';
+  startTick();
+};
+
+function startTick(){clearInterval(tickT);tickT=setInterval(tick,250);tick()}
+async function tick(){
+  if(!A)return;const f=focusNow();
+  $('clockBig').textContent=clock(f);$('dimClock').textContent=clock(f);
+  $('clockSub').textContent=(A.label?A.label+' · ':'')+(A.runStart?'recording':'on a break');
+  $('hudLeft').textContent=`Left app ${A.leaves}×`;
+  if(A.runStart&&!capBusy&&f>=A.nextCap&&cam.readyState>=2&&cam.videoWidth)await capture(f);
+}
+const capC=document.createElement('canvas');
+async function capture(f){
+  capBusy=true;
+  try{
+    const vw=cam.videoWidth,vh=cam.videoHeight,k=Math.min(1,MAXSIDE/Math.max(vw,vh));
+    capC.width=Math.round(vw*k);capC.height=Math.round(vh*k);const x=capC.getContext('2d');
+    x.save();if(facing==='user'){x.translate(capC.width,0);x.scale(-1,1)}x.drawImage(cam,0,0,capC.width,capC.height);x.restore();
+    const blob=await new Promise(r=>capC.toBlob(r,'image/jpeg',.8));if(!blob||!A)return;
+    const n=A.n++;await put('frames',{k:A.id+':'+String(n).padStart(7,'0'),sid:A.id,n,t:f,blob});
+    A.count++;A.nextCap=f+A.interval;
+    if(A.count>=MAXF)await thin();
+    saveA();
+  }catch(e){console.error(e)}finally{capBusy=false}
+}
+async function thin(){ /* keep every other frame and halve the capture rate, so storage stays bounded */
+  const fr=(await framesOf(A.id)).sort((a,b)=>a.n-b.n);
+  const s=await store('frames','readwrite');
+  await Promise.all(fr.filter((_,i)=>i%2===1).map(r=>rq(s.delete(r.k))));
+  A.count=Math.ceil(fr.length/2);A.interval*=2;
+}
+
+function pauseRun(){if(A&&A.runStart){A.focus+=(now()-A.runStart)/1000;A.runStart=null;saveA()}}
+function resumeRun(){if(A&&!A.runStart){A.runStart=now();saveA()}}
+$('pauseBtn').onclick=async()=>{
+  if(A.runStart){pauseRun();A.onBreak=true;$('pauseBtn').textContent='Back to work';$('hudState').textContent='On a break';showMode('live')}
+  else{A.onBreak=false;if(!stream||!stream.active)try{await openCam()}catch(e){}resumeRun();$('pauseBtn').textContent='Take a break';$('hudState').textContent='Locked in';showMode('live')}
+};
+document.addEventListener('visibilitychange',async()=>{
+  if(!A||$('ctlLive').hidden)return;
+  if(document.hidden){if(A.runStart){pauseRun();A.leaves++;awayAt=now();A.leftWhileLive=true;saveA()}}
+  else if(A.leftWhileLive){
+    A.leftWhileLive=false;A.away+=(now()-awayAt)/1000;
+    try{if(!stream||!stream.active||stream.getVideoTracks()[0].readyState!=='live')await openCam()}catch(e){}
+    await lockScreen();resumeRun();showMode('live');
+    toast(`You left the app (${A.leaves}× this session). That time didn't count.`);
+  }
+});
+$('flipIdle').onclick=()=>{facing=facing==='user'?'environment':'user';$('flipIdle').textContent=facing==='user'?'Use back camera':'Use front camera'};
+$('flipLive').onclick=async()=>{facing=facing==='user'?'environment':'user';A.facing=facing;try{await openCam()}catch(e){toast('Could not switch cameras.')}};
+$('dimBtn').onclick=()=>{$('dim').hidden=false};
+$('dim').onclick=()=>{$('dim').hidden=true};
+
+$('endBtn').onclick=async()=>{pauseRun();A.lastAt=now();clearInterval(tickT);stopCam();try{wake&&wake.release()}catch(e){}try{document.fullscreenElement&&document.exitFullscreen()}catch(e){}await finishSession(A)};
+
+async function finishSession(a){
+  A=null;showMode('busy');$('ctlIdle').hidden=true;$('hud').hidden=$('clock').hidden=true;$('idle').hidden=true;$('resume').hidden=true;
+  const busyWake=await navigator.wakeLock?.request('screen').catch(()=>null);
+  try{
+    const frames=(await framesOf(a.id)).sort((x,y)=>x.n-y.n);
+    const end=a.lastAt||now();
+    const rec={id:a.id,start:a.startedAt,end:Math.max(end,a.startedAt),focus:a.focus,away:a.away,leaves:a.leaves,label:a.label,poster:'',clip:null};
+    if(a.focus<5||!frames.length){setMsg(a.focus<5?'Too short to save. Sessions need at least 5 seconds.':'No frames were captured, so only the time was saved.');if(a.focus>=5)await put('sessions',rec)}
+    else{
+      setMsg('Making your clip…');setProg(0);
+      const {blob,poster}=await clipFromFrames(frames,a,p=>{setProg(p);setMsg(`Making your clip… ${Math.round(p*100)}%`)});
+      rec.clip=blob;rec.poster=poster;await put('sessions',rec);lastClip=rec;
+      const v=document.createElement('video');v.src=URL.createObjectURL(blob);v.autoplay=v.loop=v.muted=v.playsInline=true;v.className='fit';$('stage').append(v);
+      setMsg(`Saved. ${dur(a.focus)} locked in${a.leaves?`, left the app ${a.leaves}×`:''}.`);
+    }
+    await dropFrames(a.id);localStorage.removeItem(AKEY);
+  }catch(e){console.error(e);setMsg('Something went wrong making the clip. Your frames are kept: reload to try again.');try{localStorage.setItem(AKEY,JSON.stringify(a))}catch(x){}}
+  finally{setProg(null);try{busyWake&&busyWake.release()}catch(e){}}
+  showMode(lastClip?'done':'idle');if(!lastClip)$('idle').hidden=false;
+  await loadSessions();
+}
+$('newBtn').onclick=()=>{$('stage').querySelectorAll('video.fit,canvas').forEach(n=>n.remove());lastClip=null;setMsg('');showMode('idle')};
+$('shareNew').onclick=()=>lastClip&&shareClip(lastClip,$('msg'));
+
+/* unfinished session after a crash or reload */
+(function checkResume(){
+  let a=null;try{a=JSON.parse(localStorage.getItem(AKEY)||'null')}catch(e){}
+  if(!a||!a.id)return;
+  $('resume').hidden=false;$('resumeTxt').textContent=`You have an unfinished session: ${dur(a.focus)} locked in${a.label?` on ${a.label}`:''}, started ${fmtDate(a.startedAt)} ${fmtTime(a.startedAt)}.`;
+  $('resumeFinish').onclick=()=>finishSession(a);
+  $('resumeDrop').onclick=async()=>{await dropFrames(a.id);localStorage.removeItem(AKEY);$('resume').hidden=true};
+})();
+
+/* ---------- clip building ---------- */
+function overlay(x,W,H,t,label,date){
+  const u=Math.min(W,H*0.75)/100;
+  const g=x.createLinearGradient(0,H*.66,0,H);g.addColorStop(0,'rgba(0,0,0,0)');g.addColorStop(1,'rgba(0,0,0,.75)');x.fillStyle=g;x.fillRect(0,H*.66,W,H*.34);
+  x.fillStyle='rgba(0,0,0,.55)';rr(x,4*u,4*u,31*u,8*u,4*u);x.fill();
+  x.fillStyle='#e5322d';x.beginPath();x.arc(9*u,8*u,1.8*u,0,7);x.fill();
+  x.fillStyle='#fff';x.font=`700 ${4*u}px ${FONT}`;x.textBaseline='middle';x.fillText('Locked in',12.5*u,8.2*u);
+  x.textAlign='right';x.fillText(date,W-4*u,8.2*u);x.textAlign='left';x.textBaseline='alphabetic';
+  if(label){x.font=`600 ${4.6*u}px ${FONT}`;x.fillStyle='rgba(255,255,255,.85)';x.fillText(label,5*u,H-21*u)}
+  x.font=`800 ${15*u}px ${FONT}`;x.fillStyle='#fff';x.fillText(clock(t),5*u,H-6*u);
+}
+function endCard(x,W,H,last,total,leaves,label,date,a){
+  const u=Math.min(W,H*0.75)/100;x.drawImage(last,0,0,W,H);x.fillStyle=`rgba(10,10,11,${.25+.55*a})`;x.fillRect(0,0,W,H);
+  x.globalAlpha=a;x.textAlign='center';x.fillStyle='#e5322d';x.beginPath();x.arc(W/2,H/2-26*u,2.6*u,0,7);x.fill();
+  x.fillStyle='#fff';x.font=`800 ${19*u}px ${FONT}`;x.fillText(dur(total),W/2,H/2);
+  x.font=`700 ${5.5*u}px ${FONT}`;x.fillStyle='rgba(255,255,255,.85)';x.fillText('locked in',W/2,H/2+11*u);
+  x.font=`500 ${4.4*u}px ${FONT}`;x.fillStyle='rgba(255,255,255,.65)';x.fillText(label?`${label} · ${date}`:date,W/2,H/2+20*u);
+  if(leaves!=null)x.fillText(leaves?`left the app ${leaves}×`:'never left the app',W/2,H/2+27*u);
+  x.textAlign='left';x.globalAlpha=1;
+}
+const FONT=getComputedStyle(document.body).fontFamily||'sans-serif';
+function rr(x,a,b,w,h,r){x.beginPath();x.moveTo(a+r,b);x.arcTo(a+w,b,a+w,b+h,r);x.arcTo(a+w,b+h,a,b+h,r);x.arcTo(a,b+h,a,b,r);x.arcTo(a,b,a+w,b,r);x.closePath()}
+function thumb(c){const t=document.createElement('canvas'),w=300;t.width=w;t.height=Math.round(c.height*w/c.width);t.getContext('2d').drawImage(c,0,0,t.width,t.height);return t.toDataURL('image/jpeg',.7)}
+const even16=v=>Math.max(16,Math.round(v/16)*16);
+
+async function clipFromFrames(frames,a,onProg){
+  const first=await createImageBitmap(frames[0].blob);
+  const W=even16(first.width),H=even16(first.height);first.close();
+  const c=document.createElement('canvas');c.width=W;c.height=H;const x=c.getContext('2d');
+  const N=Math.round(TL_SEC*FPS),HOLD=Math.round(HOLD_SEC*FPS),total=a.focus,date=fmtDate(a.startedAt);
+  const enc=await makeEncoder(W,H,c);let poster='',cur=-1,bmp=null;
+  for(let i=0;i<N;i++){
+    const t=i*total/(N-1);let j=0,lo=0,hi=frames.length-1;
+    while(lo<=hi){const m=(lo+hi)>>1;if(frames[m].t<=t){j=m;lo=m+1}else hi=m-1}
+    if(j!==cur){bmp&&bmp.close();bmp=await createImageBitmap(frames[j].blob);cur=j}
+    x.drawImage(bmp,0,0,W,H);overlay(x,W,H,t,a.label,date);
+    if(i===Math.floor(N/2))poster=thumb(c);
+    await enc.add(i);if(i%6===0)onProg(i/(N+HOLD));
+  }
+  const last=document.createElement('canvas');last.width=W;last.height=H;last.getContext('2d').drawImage(bmp,0,0,W,H);bmp&&bmp.close();
+  for(let j=0;j<HOLD;j++){endCard(x,W,H,last,total,a.leaves,a.label,date,Math.min(1,j/8));await enc.add(N+j)}
+  onProg(1);return {blob:await enc.done(),poster};
+}
+
+/* imported video: sample it by seeking */
+const once=(el,ev,ms=15000)=>new Promise((res,rej)=>{const h=()=>{clearTimeout(t);res()};const t=setTimeout(()=>{el.removeEventListener(ev,h);ev==='seeked'?res():rej(new Error('timeout'))},ms);el.addEventListener(ev,h,{once:true})});
+$('pickIn').addEventListener('change',async e=>{
+  const f=e.target.files[0];e.target.value='';if(!f)return;
+  $('ctlIdle').hidden=true;$('idle').hidden=true;$('resume').hidden=true;setMsg('Reading your video…');setProg(0);
+  const busyWake=await navigator.wakeLock?.request('screen').catch(()=>null);
+  try{
+    const src=URL.createObjectURL(f),v=document.createElement('video');v.muted=true;v.playsInline=true;v.preload='auto';v.src=src;
+    await once(v,'loadedmetadata',20000);let D=v.duration;if(!isFinite(D)){v.currentTime=1e7;await once(v,'seeked');D=v.duration}
+    if(!isFinite(D)||D<=0)throw new Error('no duration');
+    const k=Math.min(1,MAXSIDE/Math.max(v.videoWidth,v.videoHeight)),W=even16(v.videoWidth*k),H=even16(v.videoHeight*k);
+    const c=document.createElement('canvas');c.width=W;c.height=H;c.className='fit';$('stage').append(c);const x=c.getContext('2d');
+    const end=f.lastModified&&Math.abs(now()-f.lastModified)<864e5*365?f.lastModified:now();
+    const a={id:'s'+end.toString(36)+'i',startedAt:end-D*1000,focus:D,away:0,leaves:null,label:$('label').value.trim().slice(0,40)};
+    const N=Math.round(TL_SEC*FPS),HOLD=Math.round(HOLD_SEC*FPS),date=fmtDate(a.startedAt),enc=await makeEncoder(W,H,c);let poster='';
+    for(let i=0;i<N;i++){
+      const t=Math.max(0,Math.min(D-0.05,i*(D-0.05)/(N-1)));v.currentTime=t;await once(v,'seeked',8000);
+      x.drawImage(v,0,0,W,H);overlay(x,W,H,t,a.label,date);if(i===Math.floor(N/2))poster=thumb(c);
+      await enc.add(i);if(i%3===0){setProg(i/(N+HOLD));setMsg(`Speeding up ${dur(D)}… ${Math.round(i/(N+HOLD)*100)}%`)}
+    }
+    const last=document.createElement('canvas');last.width=W;last.height=H;last.getContext('2d').drawImage(v,0,0,W,H);
+    for(let j=0;j<HOLD;j++){endCard(x,W,H,last,D,null,a.label,date,Math.min(1,j/8));await enc.add(N+j)}
+    const blob=await enc.done();URL.revokeObjectURL(src);c.remove();
+    const rec={id:a.id,start:a.startedAt,end,focus:D,away:0,leaves:0,label:a.label,poster,clip:blob};
+    await put('sessions',rec);lastClip=rec;
+    const pv=document.createElement('video');pv.src=URL.createObjectURL(blob);pv.autoplay=pv.loop=pv.muted=pv.playsInline=true;pv.className='fit';$('stage').append(pv);
+    setMsg(`Saved. ${dur(D)} on ${fmtDate(a.startedAt)}.`);showMode('done');
+  }catch(err){console.error(err);setMsg('That video could not be read.');$('stage').querySelectorAll('canvas.fit').forEach(n=>n.remove());showMode('idle')}
+  finally{setProg(null);try{busyWake&&busyWake.release()}catch(e){}}
+  loadSessions();
+});
+
+/* ---------- encoder: WebCodecs MP4, else MediaRecorder ---------- */
+async function makeEncoder(W,H,canvas){
+  if(window.VideoEncoder&&window.Mp4Muxer){
+    for(const codec of ['avc1.640028','avc1.4d0028','avc1.42e028','avc1.42001f']){
+      const cfg={codec,width:W,height:H,bitrate:Math.round(W*H*FPS*0.12),framerate:FPS};
+      try{if(!(await VideoEncoder.isConfigSupported(cfg)).supported)continue}catch(e){continue}
+      const mux=new Mp4Muxer.Muxer({target:new Mp4Muxer.ArrayBufferTarget(),video:{codec:'avc',width:W,height:H,frameRate:FPS},fastStart:'in-memory',firstTimestampBehavior:'offset'});
+      let err=null;const enc=new VideoEncoder({output:(ch,m)=>mux.addVideoChunk(ch,m),error:e=>err=e});enc.configure(cfg);
+      return{
+        async add(i){if(err)throw err;const f=new VideoFrame(canvas,{timestamp:Math.round(i*1e6/FPS),duration:Math.round(1e6/FPS)});enc.encode(f,{keyFrame:i%FPS===0});f.close();while(enc.encodeQueueSize>6)await new Promise(r=>setTimeout(r,4))},
+        async done(){await enc.flush();if(err)throw err;enc.close();mux.finalize();return new Blob([mux.target.buffer],{type:'video/mp4'})}
+      };
+    }
+  }
+  const frames=[];
+  return{
+    async add(){frames.push(await new Promise(r=>canvas.toBlob(r,'image/jpeg',.85)))},
+    async done(){
+      setMsg('Recording your clip (10 seconds)…');
+      const mime=['video/mp4;codecs=avc1','video/mp4','video/webm;codecs=vp9','video/webm'].find(m=>window.MediaRecorder&&MediaRecorder.isTypeSupported(m));
+      if(!mime)throw new Error('no encoder');
+      const x=canvas.getContext('2d'),st=canvas.captureStream(FPS),mr=new MediaRecorder(st,{mimeType:mime,videoBitsPerSecond:5e6}),parts=[];
+      mr.ondataavailable=e=>e.data.size&&parts.push(e.data);const stopped=new Promise(r=>mr.onstop=r);
+      const bmps=[];for(const b of frames)bmps.push(await createImageBitmap(b));
+      x.drawImage(bmps[0],0,0);mr.start();const t0=performance.now();
+      await new Promise(res=>{const tick=()=>{const i=Math.floor((performance.now()-t0)/1000*FPS);if(i>=bmps.length)return res();x.drawImage(bmps[i],0,0);requestAnimationFrame(tick)};requestAnimationFrame(tick)});
+      mr.stop();await stopped;bmps.forEach(b=>b.close());return new Blob(parts,{type:mime.split(';')[0]});
+    }
+  };
+}
+
+/* ---------- viewing, sharing ---------- */
+const ext=b=>/webm/.test(b.type)?'webm':'mp4';
+const fname=r=>`lockin-${dayKey(r.start)}-${Math.floor(r.focus/60)}min`;
+async function shareClip(r,el){
+  if(!r.clip){el.textContent='This session has no clip.';return}
+  const file=new File([r.clip],`${fname(r)}.${ext(r.clip)}`,{type:r.clip.type||'video/mp4'});
+  try{if(navigator.canShare&&navigator.canShare({files:[file]})){await navigator.share({files:[file]});el.textContent='';return}}
+  catch(e){if(e&&e.name==='AbortError')return}
+  const a=document.createElement('a');a.href=URL.createObjectURL(file);a.download=file.name;document.body.append(a);a.click();a.remove();
+  el.textContent='Downloaded to your phone.';
+}
+let current=null,ovUrl=null;
+function openSession(s){
+  current=s;const v=$('ovVid');if(ovUrl)URL.revokeObjectURL(ovUrl);ovUrl=s.clip?URL.createObjectURL(s.clip):null;
+  v.removeAttribute('src');if(ovUrl){v.src=ovUrl;v.play().catch(()=>{})}
+  $('ovTime').textContent=dur(s.focus)+' locked in';
+  $('ovSub').textContent=`${s.label?s.label+' · ':''}${fmtDate(s.start)}, ${fmtTime(s.start)}–${fmtTime(s.end)}${s.leaves?` · left the app ${s.leaves}×`:''}`;
+  $('ovMsg').textContent=ovUrl?'':'No clip for this session, only the time.';
+  $('ovShare').hidden=!ovUrl;$('ovDel').classList.remove('arm');$('ovDel').textContent='Delete';
+  $('ov').classList.add('on');
+}
+function closeOv(){$('ov').classList.remove('on');$('ovVid').pause();$('ovVid').removeAttribute('src');current=null}
+$('ovClose').onclick=closeOv;
+$('ov').addEventListener('click',e=>{if(e.target===$('ov'))closeOv()});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&current)closeOv()});
+$('ovShare').onclick=()=>current&&shareClip(current,$('ovMsg'));
+$('ovDel').onclick=async()=>{
+  const b=$('ovDel');if(!current)return;
+  if(!b.classList.contains('arm')){b.classList.add('arm');b.textContent='Tap again to delete';return}
+  const s=current;closeOv();await del('sessions',s.id);loadSessions();
+};
+
+showMode('idle');loadSessions();
+if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
+}
+</script>
+</body>
+</html>

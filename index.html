@@ -71,6 +71,10 @@ button:disabled{opacity:.5;cursor:default}
 .tiny button,.tiny label{min-height:44px;background:none;color:#a9a6a0;font-weight:600;padding:0 4px;font-size:14px}
 .tiny label{display:inline-flex;align-items:center;position:relative;cursor:pointer}
 .tiny input[type=file]{position:absolute;inset:0;opacity:0;width:100%;cursor:pointer;font-size:0}
+.mode{display:flex;gap:12px;align-items:flex-start;background:#1a1b1d;border:1px solid #333;border-radius:12px;padding:12px;margin:0 0 12px;cursor:pointer}
+.mode input{width:22px;height:22px;margin:1px 0 0;accent-color:var(--rec);flex:none}
+.mode b{display:block;font-size:15px}
+.mode span{font-size:13px;color:#a9a6a0;line-height:1.35}
 .bar{height:8px;border-radius:8px;background:#2a2b2e;overflow:hidden;margin-top:12px}
 .bar i{display:block;height:100%;width:0;background:var(--rec);transition:width .2s}
 .msg{margin:10px 2px 0;font-size:14px;color:#c9c6bf;min-height:21px}
@@ -87,7 +91,7 @@ button:disabled{opacity:.5;cursor:default}
     <video id="cam" playsinline muted autoplay class="mirror" hidden></video>
     <div class="idle" id="idle">
       <b>0:00</b>
-      <p>Hit start, put your phone down, work. You get a 10-second clip of the whole session.</p>
+      <p id="idleHint">Hit start, put your phone down, work. You get a 10-second clip of the whole session.</p>
     </div>
     <div class="hud" id="hud" hidden><span class="pill"><i></i><span id="hudState">Locked in</span></span><span class="pill" id="hudLeft">Left app 0×</span></div>
     <div class="clock" id="clock" hidden><b id="clockBig">0:00</b><span id="clockSub"></span></div>
@@ -95,6 +99,7 @@ button:disabled{opacity:.5;cursor:default}
   </div>
   <div id="ctlIdle">
     <label class="field">Working on (optional)<input type="text" id="label" maxlength="40" placeholder="Calc homework, editing, packing orders" autocomplete="off"></label>
+    <label class="mode" for="strict"><input type="checkbox" id="strict"><span><b id="modeTitle">Phone mode: no using your phone</b><span id="modeSub">Leaving this app pauses the timer and counts against you.</span></span></label>
     <div class="row one"><button class="go" id="startBtn"><b></b>Start session</button></div>
     <div class="tiny"><button id="flipIdle">Use back camera</button><label>Import a video<input type="file" id="pickIn" accept="video/*"></label></div>
   </div>
@@ -237,7 +242,15 @@ function render(){
 }
 
 /* ---------- live session ---------- */
-const AKEY='lockin.active';
+const AKEY='lockin.active',SKEY='lockin.strict';
+const PHONE=!!(navigator.userAgentData&&navigator.userAgentData.mobile)||/Android|iPhone|iPad|Mobi/i.test(navigator.userAgent);
+function modeText(){const on=$('strict').checked;
+  $('modeTitle').textContent=on?'Phone mode: no using your phone':'Computer mode: other apps allowed';
+  $('idleHint').textContent=on?'Hit start, put your phone down, work. You get a 10-second clip of the whole session.':'Hit start, then work on this computer. You get a 10-second clip of the whole session.';
+  $('modeSub').textContent=on?'Leaving this app pauses the timer and counts against you.':'Switching tabs or windows keeps the timer running, so you can work on this computer.'}
+{let v=null;try{v=localStorage.getItem(SKEY)}catch(e){}$('strict').checked=v==null?PHONE:v==='1';modeText()}
+$('strict').addEventListener('change',()=>{try{localStorage.setItem(SKEY,$('strict').checked?'1':'0')}catch(e){}modeText()});
+const isStrict=a=>!a||a.strict!==false;
 let A=null,stream=null,facing='user',tickT=null,wake=null,capBusy=false,awayAt=0,lastClip=null,toastT=null;
 const saveA=()=>{if(A){A.lastAt=now();try{localStorage.setItem(AKEY,JSON.stringify({...A,focus:focusNow(),runStart:null}))}catch(e){}}};
 const focusNow=()=>A?A.focus+(A.runStart?(now()-A.runStart)/1000:0):0;
@@ -248,7 +261,7 @@ async function openCam(){
   stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:facing,width:{ideal:1280},height:{ideal:960}}});
   cam.srcObject=stream;cam.hidden=false;cam.classList.toggle('mirror',facing==='user');
   try{await cam.play()}catch(e){}
-  stream.getVideoTracks()[0].addEventListener('ended',()=>{if(A&&A.runStart&&!document.hidden)openCam().catch(()=>{})});
+  stream.getVideoTracks()[0].addEventListener('ended',()=>{if(A&&A.runStart&&(!document.hidden||!isStrict(A)))openCam().catch(()=>{})});
 }
 function stopCam(){if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;cam.srcObject=null;cam.hidden=true}
 async function lockScreen(){try{wake=await navigator.wakeLock.request('screen')}catch(e){wake=null}}
@@ -263,29 +276,37 @@ $('startBtn').onclick=async()=>{
   if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){setMsg('This browser can\'t open the camera. Open the page in Chrome.');return}
   setMsg('Opening camera…');
   try{await openCam()}catch(e){setMsg(e&&e.name==='NotAllowedError'?'Camera blocked. Tap the lock icon in the address bar → Permissions → Camera → Allow, then try again.':'Could not open the camera.');stopCam();return}
-  try{document.documentElement.requestFullscreen&&await document.documentElement.requestFullscreen({navigationUI:'hide'})}catch(e){}
+  const strict=$('strict').checked;
+  if(strict)try{document.documentElement.requestFullscreen&&await document.documentElement.requestFullscreen({navigationUI:'hide'})}catch(e){}
   await lockScreen();
   const t=now();
-  A={id:'s'+t.toString(36),startedAt:t,label:$('label').value.trim().slice(0,40),focus:0,runStart:t,away:0,leaves:0,interval:START_INT,nextCap:0,n:0,count:0,facing};
+  A={id:'s'+t.toString(36),startedAt:t,label:$('label').value.trim().slice(0,40),focus:0,runStart:t,away:0,leaves:0,interval:START_INT,nextCap:0,n:0,count:0,facing,strict};
   saveA();setMsg('');showMode('live');$('hudState').textContent='Locked in';
   startTick();
 };
 
-function startTick(){clearInterval(tickT);tickT=setInterval(tick,250);tick()}
+let tickW=null;
+function startTick(){stopTick();
+  try{tickW=new Worker(URL.createObjectURL(new Blob(['setInterval(()=>postMessage(0),250)'],{type:'text/javascript'})));tickW.onmessage=tick}
+  catch(e){tickT=setInterval(tick,250)}tick()}
+function stopTick(){clearInterval(tickT);if(tickW){tickW.terminate();tickW=null}}
 async function tick(){
   if(!A)return;const f=focusNow();
   $('clockBig').textContent=clock(f);$('dimClock').textContent=clock(f);
   $('clockSub').textContent=(A.label?A.label+' · ':'')+(A.runStart?'recording':'on a break');
-  $('hudLeft').textContent=`Left app ${A.leaves}×`;
-  if(A.runStart&&!capBusy&&f>=A.nextCap&&cam.readyState>=2&&cam.videoWidth)await capture(f);
+  $('hudLeft').textContent=isStrict(A)?`Left app ${A.leaves}×`:'Computer mode';
+  if(A.runStart&&!capBusy&&f>=A.nextCap&&stream&&stream.active&&(cam.videoWidth||document.hidden))await capture(f);
 }
 const capC=document.createElement('canvas');
 async function capture(f){
   capBusy=true;
   try{
-    const vw=cam.videoWidth,vh=cam.videoHeight,k=Math.min(1,MAXSIDE/Math.max(vw,vh));
+    let src=cam,vw=cam.videoWidth,vh=cam.videoHeight,bmp=null;
+    if(document.hidden&&window.ImageCapture){try{bmp=await new ImageCapture(stream.getVideoTracks()[0]).grabFrame();src=bmp;vw=bmp.width;vh=bmp.height}catch(e){bmp=null}}
+    if(!vw||!vh)return;
+    const k=Math.min(1,MAXSIDE/Math.max(vw,vh));
     capC.width=Math.round(vw*k);capC.height=Math.round(vh*k);const x=capC.getContext('2d');
-    x.save();if(facing==='user'){x.translate(capC.width,0);x.scale(-1,1)}x.drawImage(cam,0,0,capC.width,capC.height);x.restore();
+    x.save();if(facing==='user'){x.translate(capC.width,0);x.scale(-1,1)}x.drawImage(src,0,0,capC.width,capC.height);x.restore();bmp&&bmp.close();
     const blob=await new Promise(r=>capC.toBlob(r,'image/jpeg',.8));if(!blob||!A)return;
     const n=A.n++;await put('frames',{k:A.id+':'+String(n).padStart(7,'0'),sid:A.id,n,t:f,blob});
     A.count++;A.nextCap=f+A.interval;
@@ -308,6 +329,7 @@ $('pauseBtn').onclick=async()=>{
 };
 document.addEventListener('visibilitychange',async()=>{
   if(!A||$('ctlLive').hidden)return;
+  if(!isStrict(A)){if(!document.hidden){try{if(!stream||!stream.active||stream.getVideoTracks()[0].readyState!=='live')await openCam()}catch(e){}await lockScreen()}return}
   if(document.hidden){if(A.runStart){pauseRun();A.leaves++;awayAt=now();A.leftWhileLive=true;saveA()}}
   else if(A.leftWhileLive){
     A.leftWhileLive=false;A.away+=(now()-awayAt)/1000;
@@ -321,7 +343,7 @@ $('flipLive').onclick=async()=>{facing=facing==='user'?'environment':'user';A.fa
 $('dimBtn').onclick=()=>{$('dim').hidden=false};
 $('dim').onclick=()=>{$('dim').hidden=true};
 
-$('endBtn').onclick=async()=>{pauseRun();A.lastAt=now();clearInterval(tickT);stopCam();try{wake&&wake.release()}catch(e){}try{document.fullscreenElement&&document.exitFullscreen()}catch(e){}await finishSession(A)};
+$('endBtn').onclick=async()=>{pauseRun();A.lastAt=now();stopTick();stopCam();try{wake&&wake.release()}catch(e){}try{document.fullscreenElement&&document.exitFullscreen()}catch(e){}await finishSession(A)};
 
 async function finishSession(a){
   A=null;showMode('busy');$('ctlIdle').hidden=true;$('hud').hidden=$('clock').hidden=true;$('idle').hidden=true;$('resume').hidden=true;
@@ -336,7 +358,7 @@ async function finishSession(a){
       const {blob,poster}=await clipFromFrames(frames,a,p=>{setProg(p);setMsg(`Making your clip… ${Math.round(p*100)}%`)});
       rec.clip=blob;rec.poster=poster;await put('sessions',rec);lastClip=rec;
       const v=document.createElement('video');v.src=URL.createObjectURL(blob);v.autoplay=v.loop=v.muted=v.playsInline=true;v.className='fit';$('stage').append(v);
-      setMsg(`Saved. ${dur(a.focus)} locked in${a.leaves?`, left the app ${a.leaves}×`:''}.`);
+      setMsg(`Saved. ${dur(a.focus)} locked in${isStrict(a)&&a.leaves?`, left the app ${a.leaves}×`:''}.`);
     }
     await dropFrames(a.id);localStorage.removeItem(AKEY);
   }catch(e){console.error(e);setMsg('Something went wrong making the clip. Your frames are kept: reload to try again.');try{localStorage.setItem(AKEY,JSON.stringify(a))}catch(x){}}
@@ -396,7 +418,7 @@ async function clipFromFrames(frames,a,onProg){
     await enc.add(i);if(i%6===0)onProg(i/(N+HOLD));
   }
   const last=document.createElement('canvas');last.width=W;last.height=H;last.getContext('2d').drawImage(bmp,0,0,W,H);bmp&&bmp.close();
-  for(let j=0;j<HOLD;j++){endCard(x,W,H,last,total,a.leaves,a.label,date,Math.min(1,j/8));await enc.add(N+j)}
+  for(let j=0;j<HOLD;j++){endCard(x,W,H,last,total,isStrict(a)?a.leaves:null,a.label,date,Math.min(1,j/8));await enc.add(N+j)}
   onProg(1);return {blob:await enc.done(),poster};
 }
 

@@ -44,6 +44,31 @@ button:disabled{opacity:.5;cursor:default}
 </header>
 
 <style>
+.sync{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px 12px;margin-bottom:12px;font-size:14px}
+.sync .line{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:32px}
+.sync .line span{display:flex;align-items:center;gap:8px}
+.sync .ok{width:9px;height:9px;border-radius:50%;background:#2e9b55;flex:none}
+.sync .off{width:9px;height:9px;border-radius:50%;background:var(--mute);flex:none}
+.sync .link{background:none;min-height:40px;padding:0 6px;color:var(--rec);font-size:14px}
+.sync form{display:grid;gap:8px;margin-top:8px}
+.sync input{font:inherit;font-size:16px;min-height:48px;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:0 14px;width:100%}
+.sync .row2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}
+.sync .row2 button{min-height:48px}
+.sync .pri{background:var(--rec);color:#fff}
+.sync p{margin:6px 0 0;color:var(--mute);font-size:13px}
+</style>
+<section class="sync" id="sync" aria-label="Sync">
+  <div class="line"><span><i class="off" id="syncDot"></i><span id="syncState">This device only</span></span>
+    <span><button class="link" id="syncNow" hidden>Sync now</button><button class="link" id="syncToggle">Sync devices</button></span></div>
+  <form id="authForm" hidden>
+    <input type="email" id="authEmail" placeholder="Email" autocomplete="username" required>
+    <input type="password" id="authPass" placeholder="Password (6+ characters)" autocomplete="current-password" minlength="6" required>
+    <div class="row2"><button type="submit" class="pri" id="signInBtn">Sign in</button><button type="button" id="signUpBtn">Create account</button></div>
+    <p id="authMsg">Use the same email and password on your phone and computer to see one combined history.</p>
+  </form>
+</section>
+
+<style>
 .rec{background:#0d0d0e;color:#f1efe9;border-radius:22px;padding:14px;position:relative}
 .stage{position:relative;width:100%;aspect-ratio:3/4;max-height:62vh;border-radius:14px;overflow:hidden;background:radial-gradient(120% 80% at 50% 30%,#2a2b2e,#111 70%)}
 .stage video,.stage canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#000}
@@ -157,7 +182,7 @@ button:disabled{opacity:.5;cursor:default}
 <section class="list">
   <h2>Sessions</h2>
   <div class="grid" id="grid"></div>
-  <p class="note" id="storeNote">Everything stays on this phone, in this browser. Clearing Chrome's site data deletes it.</p>
+  <p class="note" id="storeNote">Sessions are saved on this device. Sign in to sync above to combine your phone and computer, and to keep a backup online.</p>
 </section>
 
 <style>
@@ -184,6 +209,7 @@ button:disabled{opacity:.5;cursor:default}
 
 </div>
 <script src="mp4-muxer.js"></script>
+<script src="supabase.js"></script>
 <script>
 {
 const $=id=>document.getElementById(id);
@@ -236,7 +262,7 @@ function render(){
     if(typeof s.poster==='string'&&s.poster.startsWith('data:image/'))ph.style.backgroundImage=`url("${s.poster}")`;
     const t=document.createElement('b');t.textContent=dur(s.focus);ph.append(t);
     const tx=document.createElement('div');tx.className='tx';tx.textContent=s.label||'Session';
-    const sub=document.createElement('span');sub.textContent=`${fmtDate(s.start)} · ${fmtTime(s.start)}${s.leaves?` · left ${s.leaves}×`:''}`;tx.append(sub);
+    const sub=document.createElement('span');sub.textContent=`${fmtDate(s.start)} · ${fmtTime(s.start)}${s.device?` · ${s.device}`:''}${s.leaves?` · left ${s.leaves}×`:''}`;tx.append(sub);
     b.append(ph,tx);b.onclick=()=>openSession(s);g.append(b);
   }
 }
@@ -244,6 +270,7 @@ function render(){
 /* ---------- live session ---------- */
 const AKEY='lockin.active',SKEY='lockin.strict';
 const PHONE=!!(navigator.userAgentData&&navigator.userAgentData.mobile)||/Android|iPhone|iPad|Mobi/i.test(navigator.userAgent);
+const DEVICE=PHONE?'Phone':'Computer';
 function modeText(){const on=$('strict').checked;
   $('modeTitle').textContent=on?'Phone mode: no using your phone':'Computer mode: other apps allowed';
   $('idleHint').textContent=on?'Hit start, put your phone down, work. You get a 10-second clip of the whole session.':'Hit start, then work on this computer. You get a 10-second clip of the whole session.';
@@ -351,7 +378,7 @@ async function finishSession(a){
   try{
     const frames=(await framesOf(a.id)).sort((x,y)=>x.n-y.n);
     const end=a.lastAt||now();
-    const rec={id:a.id,start:a.startedAt,end:Math.max(end,a.startedAt),focus:a.focus,away:a.away,leaves:a.leaves,label:a.label,poster:'',clip:null};
+    const rec={id:a.id,start:a.startedAt,end:Math.max(end,a.startedAt),focus:a.focus,away:a.away,leaves:a.leaves,strict:isStrict(a),label:a.label,poster:'',clip:null,synced:false,device:DEVICE};
     if(a.focus<5||!frames.length){setMsg(a.focus<5?'Too short to save. Sessions need at least 5 seconds.':'No frames were captured, so only the time was saved.');if(a.focus>=5)await put('sessions',rec)}
     else{
       setMsg('Making your clip…');setProg(0);
@@ -364,7 +391,7 @@ async function finishSession(a){
   }catch(e){console.error(e);setMsg('Something went wrong making the clip. Your frames are kept: reload to try again.');try{localStorage.setItem(AKEY,JSON.stringify(a))}catch(x){}}
   finally{setProg(null);try{busyWake&&busyWake.release()}catch(e){}}
   showMode(lastClip?'done':'idle');if(!lastClip)$('idle').hidden=false;
-  await loadSessions();
+  await loadSessions();sync();
 }
 $('newBtn').onclick=()=>{$('stage').querySelectorAll('video.fit,canvas').forEach(n=>n.remove());lastClip=null;setMsg('');showMode('idle')};
 $('shareNew').onclick=()=>lastClip&&shareClip(lastClip,$('msg'));
@@ -445,8 +472,8 @@ $('pickIn').addEventListener('change',async e=>{
     const last=document.createElement('canvas');last.width=W;last.height=H;last.getContext('2d').drawImage(v,0,0,W,H);
     for(let j=0;j<HOLD;j++){endCard(x,W,H,last,D,null,a.label,date,Math.min(1,j/8));await enc.add(N+j)}
     const blob=await enc.done();URL.revokeObjectURL(src);c.remove();
-    const rec={id:a.id,start:a.startedAt,end,focus:D,away:0,leaves:0,label:a.label,poster,clip:blob};
-    await put('sessions',rec);lastClip=rec;
+    const rec={id:a.id,start:a.startedAt,end,focus:D,away:0,leaves:0,strict:false,label:a.label,poster,clip:blob,synced:false,device:DEVICE};
+    await put('sessions',rec);lastClip=rec;sync();
     const pv=document.createElement('video');pv.src=URL.createObjectURL(blob);pv.autoplay=pv.loop=pv.muted=pv.playsInline=true;pv.className='fit';$('stage').append(pv);
     setMsg(`Saved. ${dur(D)} on ${fmtDate(a.startedAt)}.`);showMode('done');
   }catch(err){console.error(err);setMsg('That video could not be read.');$('stage').querySelectorAll('canvas.fit').forEach(n=>n.remove());showMode('idle')}
@@ -458,7 +485,7 @@ $('pickIn').addEventListener('change',async e=>{
 async function makeEncoder(W,H,canvas){
   if(window.VideoEncoder&&window.Mp4Muxer){
     for(const codec of ['avc1.640028','avc1.4d0028','avc1.42e028','avc1.42001f']){
-      const cfg={codec,width:W,height:H,bitrate:Math.round(W*H*FPS*0.12),framerate:FPS};
+      const cfg={codec,width:W,height:H,bitrate:Math.round(W*H*FPS*0.06),framerate:FPS};
       try{if(!(await VideoEncoder.isConfigSupported(cfg)).supported)continue}catch(e){continue}
       const mux=new Mp4Muxer.Muxer({target:new Mp4Muxer.ArrayBufferTarget(),video:{codec:'avc',width:W,height:H,frameRate:FPS},fastStart:'in-memory',firstTimestampBehavior:'offset'});
       let err=null;const enc=new VideoEncoder({output:(ch,m)=>mux.addVideoChunk(ch,m),error:e=>err=e});enc.configure(cfg);
@@ -488,23 +515,39 @@ async function makeEncoder(W,H,canvas){
 /* ---------- viewing, sharing ---------- */
 const ext=b=>/webm/.test(b.type)?'webm':'mp4';
 const fname=r=>`lockin-${dayKey(r.start)}-${Math.floor(r.focus/60)}min`;
+async function clipBlob(r){
+  if(r.clip)return r.clip;
+  if(!r.clipPath||!sb||!user)return null;
+  const {data,error}=await sb.storage.from('clips').download(r.clipPath);if(error)throw error;return data;
+}
 async function shareClip(r,el){
-  if(!r.clip){el.textContent='This session has no clip.';return}
-  const file=new File([r.clip],`${fname(r)}.${ext(r.clip)}`,{type:r.clip.type||'video/mp4'});
+  let blob=null;
+  if(!r.clip&&r.clipPath)el.textContent='Getting the clip…';
+  try{blob=await clipBlob(r)}catch(e){el.textContent='Could not download the clip. Check your connection.';return}
+  if(!blob){el.textContent='This session has no clip.';return}
+  const file=new File([blob],`${fname(r)}.${ext(blob)}`,{type:blob.type||'video/mp4'});
   try{if(navigator.canShare&&navigator.canShare({files:[file]})){await navigator.share({files:[file]});el.textContent='';return}}
   catch(e){if(e&&e.name==='AbortError')return}
   const a=document.createElement('a');a.href=URL.createObjectURL(file);a.download=file.name;document.body.append(a);a.click();a.remove();
   el.textContent='Downloaded to your phone.';
 }
 let current=null,ovUrl=null;
-function openSession(s){
-  current=s;const v=$('ovVid');if(ovUrl)URL.revokeObjectURL(ovUrl);ovUrl=s.clip?URL.createObjectURL(s.clip):null;
-  v.removeAttribute('src');if(ovUrl){v.src=ovUrl;v.play().catch(()=>{})}
+async function openSession(s){
+  current=s;const v=$('ovVid');if(ovUrl&&ovUrl.startsWith('blob:'))URL.revokeObjectURL(ovUrl);ovUrl=s.clip?URL.createObjectURL(s.clip):null;
+  v.removeAttribute('src');
   $('ovTime').textContent=dur(s.focus)+' locked in';
-  $('ovSub').textContent=`${s.label?s.label+' · ':''}${fmtDate(s.start)}, ${fmtTime(s.start)}–${fmtTime(s.end)}${s.leaves?` · left the app ${s.leaves}×`:''}`;
-  $('ovMsg').textContent=ovUrl?'':'No clip for this session, only the time.';
-  $('ovShare').hidden=!ovUrl;$('ovDel').classList.remove('arm');$('ovDel').textContent='Delete';
+  $('ovSub').textContent=`${s.label?s.label+' · ':''}${fmtDate(s.start)}, ${fmtTime(s.start)}–${fmtTime(s.end)}${s.device?` · ${s.device}`:''}${s.leaves?` · left the app ${s.leaves}×`:''}`;
+  const remote=!s.clip&&s.clipPath;
+  $('ovMsg').textContent=ovUrl?'':remote?(user?'Loading clip…':'Sign in to sync to watch this clip.'):'No clip for this session, only the time.';
+  $('ovShare').hidden=!(ovUrl||remote);$('ovDel').classList.remove('arm');$('ovDel').textContent='Delete';
   $('ov').classList.add('on');
+  if(!ovUrl&&remote&&sb&&user){
+    const {data,error}=await sb.storage.from('clips').createSignedUrl(s.clipPath,3600);
+    if(current!==s)return;
+    if(error||!data){$('ovMsg').textContent='Could not load the clip. Check your connection.';return}
+    ovUrl=data.signedUrl;$('ovMsg').textContent='';
+  }
+  if(ovUrl){v.src=ovUrl;v.play().catch(()=>{})}
 }
 function closeOv(){$('ov').classList.remove('on');$('ovVid').pause();$('ovVid').removeAttribute('src');current=null}
 $('ovClose').onclick=closeOv;
@@ -514,8 +557,88 @@ $('ovShare').onclick=()=>current&&shareClip(current,$('ovMsg'));
 $('ovDel').onclick=async()=>{
   const b=$('ovDel');if(!current)return;
   if(!b.classList.contains('arm')){b.classList.add('arm');b.textContent='Tap again to delete';return}
-  const s=current;closeOv();await del('sessions',s.id);loadSessions();
+  const s=current;closeOv();await del('sessions',s.id);
+  if(s.synced){pendDel.push({id:s.id,clipPath:s.clipPath||null});savePend()}
+  await loadSessions();sync();
 };
+
+/* ---------- sync (Supabase) ---------- */
+const SB_URL='https://genqdrgwlbijgcuuzvyw.supabase.co',SB_KEY='sb_publishable_0Av8_1D8ktM1GK1szsfLEg_s4gK_rCX',PDKEY='lockin.pendingDeletes';
+let sb=null,user=null,syncing=false,syncAgain=false,lastSync=0,syncErr='';
+let pendDel=[];try{pendDel=JSON.parse(localStorage.getItem(PDKEY)||'[]')}catch(e){}
+const savePend=()=>{try{localStorage.setItem(PDKEY,JSON.stringify(pendDel))}catch(e){}};
+function renderSync(){
+  const on=!!user;$('syncDot').className=on&&!syncErr?'ok':'off';
+  $('syncState').textContent=!sb?'This device only (sync unavailable)':!on?'This device only':syncing?'Syncing…':syncErr?`Sync paused: ${syncErr}`:`Synced${user.email?` as ${user.email}`:''}`;
+  $('syncNow').hidden=!on;$('syncToggle').textContent=on?'Sign out':($('authForm').hidden?'Sync devices':'Cancel');
+  if(on)$('authForm').hidden=true;
+}
+const rowOf=s=>({id:s.id,start_at:Math.round(s.start),end_at:Math.round(s.end),focus:s.focus,away:s.away||0,leaves:s.leaves||0,strict:s.strict!==false,label:s.label||'',poster:s.poster||'',clip_path:s.clipPath||null,device:s.device||''});
+async function sync(){
+  if(!sb||!user||!navigator.onLine)return;
+  if(syncing){syncAgain=true;return}
+  syncing=true;syncErr='';renderSync();
+  try{
+    for(const d of [...pendDel]){
+      const {error}=await sb.from('sessions').delete().eq('id',d.id);if(error)throw error;
+      if(d.clipPath)await sb.storage.from('clips').remove([d.clipPath]);
+      pendDel=pendDel.filter(x=>x.id!==d.id);savePend();
+    }
+    for(const s of (await getAll('sessions')).filter(s=>!s.synced)){
+      let clipPath=s.clipPath||null;
+      if(s.clip&&!clipPath){
+        const p=`${user.id}/${s.id}.${ext(s.clip)}`;
+        const {error}=await sb.storage.from('clips').upload(p,s.clip,{upsert:true,contentType:s.clip.type||'video/mp4'});if(error)throw error;
+        clipPath=p;
+      }
+      const {error}=await sb.from('sessions').upsert(rowOf({...s,clipPath,device:s.device||DEVICE}));if(error)throw error;
+      await put('sessions',{...s,clipPath,device:s.device||DEVICE,synced:true});
+    }
+    const {data,error}=await sb.from('sessions').select('*').order('end_at',{ascending:false}).limit(1000);if(error)throw error;
+    const remote=new Map(data.map(r=>[r.id,r])),local=await getAll('sessions'),have=new Map(local.map(s=>[s.id,s]));
+    for(const s of local)if(s.synced&&!remote.has(s.id))await del('sessions',s.id);
+    for(const r of data){
+      const s=have.get(r.id);
+      const base={id:r.id,start:Number(r.start_at),end:Number(r.end_at),focus:r.focus,away:r.away,leaves:r.leaves,strict:r.strict,label:r.label,poster:r.poster,clipPath:r.clip_path,device:r.device,synced:true};
+      if(!s)await put('sessions',{...base,clip:null});
+      else if(s.synced&&(s.label!==r.label||s.clipPath!==r.clip_path||s.poster!==r.poster))await put('sessions',{...s,...base});
+    }
+    lastSync=now();
+  }catch(e){console.error(e);syncErr=(e&&e.message||'connection problem').slice(0,80)}
+  finally{syncing=false;renderSync();await loadSessions();if(syncAgain){syncAgain=false;sync()}}
+}
+$('syncNow').onclick=()=>sync();
+$('syncToggle').onclick=async()=>{
+  if(user){
+    await sb.auth.signOut();
+    for(const s of await getAll('sessions'))if(s.synced)await del('sessions',s.id);
+    pendDel=[];savePend();await loadSessions();renderSync();return;
+  }
+  $('authForm').hidden=!$('authForm').hidden;renderSync();if(!$('authForm').hidden)$('authEmail').focus();
+};
+async function auth(kind){
+  const email=$('authEmail').value.trim(),password=$('authPass').value;
+  if(!email||password.length<6){$('authMsg').textContent='Enter your email and a password of at least 6 characters.';return}
+  $('authMsg').textContent=kind==='up'?'Creating your account…':'Signing in…';
+  try{
+    const r=kind==='up'?await sb.auth.signUp({email,password,options:{emailRedirectTo:location.origin+location.pathname}}):await sb.auth.signInWithPassword({email,password});
+    if(r.error)throw r.error;
+    if(kind==='up'&&!r.data.session){$('authMsg').textContent='Account created. Check your email to confirm it, then come back and sign in.';return}
+    $('authPass').value='';$('authMsg').textContent='Use the same email and password on your phone and computer to see one combined history.';
+  }catch(e){$('authMsg').textContent=e&&e.message?e.message:'Could not sign in.'}
+}
+$('authForm').addEventListener('submit',e=>{e.preventDefault();auth('in')});
+$('signUpBtn').onclick=()=>auth('up');
+try{
+  if(window.supabase&&supabase.createClient){
+    sb=supabase.createClient(SB_URL,SB_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true,storageKey:'lockin-auth'}});
+    sb.auth.onAuthStateChange((ev,session)=>{user=session?session.user:null;renderSync();if(user)setTimeout(sync,0)});
+  }
+}catch(e){sb=null}
+renderSync();
+addEventListener('online',()=>sync());
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!A)sync()});
+setInterval(()=>{if(!document.hidden&&!A&&now()-lastSync>120000)sync()},30000);
 
 showMode('idle');loadSessions();
 if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});

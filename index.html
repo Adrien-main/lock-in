@@ -283,12 +283,25 @@ const saveA=()=>{if(A){A.lastAt=now();try{localStorage.setItem(AKEY,JSON.stringi
 const focusNow=()=>A?A.focus+(A.runStart?(now()-A.runStart)/1000:0):0;
 const cam=$('cam');
 
+/* lastFrame = when the camera last delivered a new frame. Android suspends the camera while Chrome is in
+   the background and the feed can come back frozen, so a feed with no new frames gets restarted. */
+let lastFrame=0,camGen=0,reopening=null;
+function watchFrames(){
+  const gen=++camGen;lastFrame=performance.now();
+  if(cam.requestVideoFrameCallback){const f=()=>{if(gen!==camGen)return;lastFrame=performance.now();cam.requestVideoFrameCallback(f)};cam.requestVideoFrameCallback(f)}
+  else{let ct=-1;const poll=()=>{if(gen!==camGen)return;if(cam.currentTime!==ct){ct=cam.currentTime;lastFrame=performance.now()}setTimeout(poll,250)};poll()}
+}
+const camFresh=()=>stream&&stream.active&&performance.now()-lastFrame<1500;
+function reopenCam(){if(!reopening)reopening=openCam().catch(e=>console.error(e)).finally(()=>{reopening=null});return reopening}
 async function openCam(){
   if(stream)stream.getTracks().forEach(t=>t.stop());
   stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:facing,width:{ideal:1280},height:{ideal:960}}});
   cam.srcObject=stream;cam.hidden=false;cam.classList.toggle('mirror',facing==='user');
   try{await cam.play()}catch(e){}
-  stream.getVideoTracks()[0].addEventListener('ended',()=>{if(A&&A.runStart&&(!document.hidden||!isStrict(A)))openCam().catch(()=>{})});
+  watchFrames();
+  const tr=stream.getVideoTracks()[0];
+  tr.addEventListener('mute',()=>{if(A&&!document.hidden)setTimeout(()=>{if(tr.muted&&A)reopenCam()},800)});
+  tr.addEventListener('ended',()=>{if(A&&A.runStart&&(!document.hidden||!isStrict(A)))openCam().catch(()=>{})});
 }
 function stopCam(){if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;cam.srcObject=null;cam.hidden=true}
 async function lockScreen(){try{wake=await navigator.wakeLock.request('screen')}catch(e){wake=null}}
@@ -322,6 +335,7 @@ async function tick(){
   $('clockBig').textContent=clock(f);$('dimClock').textContent=clock(f);
   $('clockSub').textContent=(A.label?A.label+' · ':'')+(A.runStart?'recording':'on a break');
   $('hudLeft').textContent=isStrict(A)?`Left app ${A.leaves}×`:'Computer mode';
+  if(!document.hidden&&stream&&!reopening&&performance.now()-lastFrame>2500)reopenCam();
   if(A.runStart&&!capBusy&&f>=A.nextCap&&stream&&stream.active&&(cam.videoWidth||document.hidden))await capture(f);
 }
 const capC=document.createElement('canvas');
@@ -329,7 +343,10 @@ async function capture(f){
   capBusy=true;
   try{
     let src=cam,vw=cam.videoWidth,vh=cam.videoHeight,bmp=null;
-    if(document.hidden&&window.ImageCapture){try{bmp=await new ImageCapture(stream.getVideoTracks()[0]).grabFrame();src=bmp;vw=bmp.width;vh=bmp.height}catch(e){bmp=null}}
+    if(document.hidden){
+      if(PHONE||!window.ImageCapture)return; /* the phone's camera is off while Chrome is in the background */
+      try{bmp=await new ImageCapture(stream.getVideoTracks()[0]).grabFrame();src=bmp;vw=bmp.width;vh=bmp.height}catch(e){return}
+    }else if(!camFresh())return; /* frozen feed: skip until the camera is back */
     if(!vw||!vh)return;
     const k=Math.min(1,MAXSIDE/Math.max(vw,vh));
     capC.width=Math.round(vw*k);capC.height=Math.round(vh*k);const x=capC.getContext('2d');
@@ -356,11 +373,11 @@ $('pauseBtn').onclick=async()=>{
 };
 document.addEventListener('visibilitychange',async()=>{
   if(!A||$('ctlLive').hidden)return;
-  if(!isStrict(A)){if(!document.hidden){try{if(!stream||!stream.active||stream.getVideoTracks()[0].readyState!=='live')await openCam()}catch(e){}await lockScreen()}return}
+  if(!isStrict(A)){if(!document.hidden){if(PHONE||!stream||!stream.active||stream.getVideoTracks()[0].readyState!=='live')await reopenCam();await lockScreen()}return}
   if(document.hidden){if(A.runStart){pauseRun();A.leaves++;awayAt=now();A.leftWhileLive=true;saveA()}}
   else if(A.leftWhileLive){
     A.leftWhileLive=false;A.away+=(now()-awayAt)/1000;
-    try{if(!stream||!stream.active||stream.getVideoTracks()[0].readyState!=='live')await openCam()}catch(e){}
+    await reopenCam();
     await lockScreen();resumeRun();showMode('live');
     toast(`You left the app (${A.leaves}× this session). That time didn't count.`);
   }
@@ -436,9 +453,13 @@ async function clipFromFrames(frames,a,onProg){
   const c=document.createElement('canvas');c.width=W;c.height=H;const x=c.getContext('2d');
   const N=Math.round(TL_SEC*FPS),HOLD=Math.round(HOLD_SEC*FPS),total=a.focus,date=fmtDate(a.startedAt);
   const enc=await makeEncoder(W,H,c);let poster='',cur=-1,bmp=null;
+  const F=frames.length;
   for(let i=0;i<N;i++){
-    const t=i*total/(N-1);let j=0,lo=0,hi=frames.length-1;
-    while(lo<=hi){const m=(lo+hi)>>1;if(frames[m].t<=t){j=m;lo=m+1}else hi=m-1}
+    /* walk the captured frames evenly, so gaps where the camera was off are skipped, not shown frozen */
+    const pos=F>1?i*(F-1)/(N-1):0,j0=Math.floor(pos),j1=Math.min(F-1,j0+1),fr=pos-j0;
+    const j=fr<.5?j0:j1;
+    let t=frames[j0].t+(frames[j1].t-frames[j0].t)*fr;
+    if(i===N-1)t=total;else if(i===0)t=0;
     if(j!==cur){bmp&&bmp.close();bmp=await createImageBitmap(frames[j].blob);cur=j}
     x.drawImage(bmp,0,0,W,H);overlay(x,W,H,t,a.label,date);
     if(i===Math.floor(N/2))poster=thumb(c);

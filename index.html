@@ -106,11 +106,13 @@ button:disabled{opacity:.5;cursor:default}
 .toast{position:absolute;left:12px;right:12px;top:52px;z-index:3;background:var(--rec);color:#fff;border-radius:12px;padding:10px 12px;font-size:14px;font-weight:600}
 .resume{background:#2a2b2e;border-radius:14px;padding:12px;margin-bottom:12px;font-size:14px}
 .resume .row{margin-top:10px}
+.resume .alt{background:#3b3c40}
 </style>
 <section class="rec" id="rec" aria-label="Recorder">
   <div class="resume" id="resume" hidden>
     <div id="resumeTxt"></div>
-    <div class="row"><button class="go" id="resumeFinish">Make the clip</button><button class="alt" id="resumeDrop">Discard</button></div>
+    <div class="row"><button class="go" id="resumeGo">Resume session</button><button class="alt" id="resumeFinish">Make the clip</button></div>
+    <div class="tiny" style="justify-content:center;margin-top:4px"><button id="resumeDrop">Discard session</button></div>
   </div>
   <div class="stage" id="stage">
     <video id="cam" playsinline muted autoplay class="mirror" hidden></video>
@@ -319,6 +321,7 @@ $('startBtn').onclick=async()=>{
   const strict=$('strict').checked;
   if(strict)try{document.documentElement.requestFullscreen&&await document.documentElement.requestFullscreen({navigationUI:'hide'})}catch(e){}
   await lockScreen();
+  $('resume').hidden=true;
   const t=now();
   A={id:'s'+t.toString(36),startedAt:t,label:$('label').value.trim().slice(0,40),focus:0,runStart:t,away:0,leaves:0,interval:START_INT,nextCap:0,n:0,count:0,facing,strict};
   saveA();setMsg('');showMode('live');$('hudState').textContent='Locked in';
@@ -413,13 +416,35 @@ async function finishSession(a){
 $('newBtn').onclick=()=>{$('stage').querySelectorAll('video.fit,canvas').forEach(n=>n.remove());lastClip=null;setMsg('');showMode('idle')};
 $('shareNew').onclick=()=>lastClip&&shareClip(lastClip,$('msg'));
 
+/* pick an unfinished session back up: same id, same frames, timer continues from where it stopped.
+   The time the app was closed doesn't count (the camera wasn't filming); in phone mode it also counts as leaving. */
+async function resumeSession(a){
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){setMsg('This browser can\'t open the camera. Open the page in Chrome.');return}
+  facing=a.facing||'user';setMsg('Opening camera…');
+  try{await openCam()}catch(e){setMsg(e&&e.name==='NotAllowedError'?'Camera blocked. Tap the lock icon in the address bar → Permissions → Camera → Allow, then try again.':'Could not open the camera.');stopCam();return}
+  if(isStrict(a))try{document.documentElement.requestFullscreen&&await document.documentElement.requestFullscreen({navigationUI:'hide'})}catch(e){}
+  await lockScreen();
+  let fr=[];try{fr=await framesOf(a.id)}catch(e){}
+  const gap=Math.max(0,(now()-(a.lastAt||now()))/1000);
+  A={...a,runStart:now(),away:(a.away||0)+gap,leaves:(a.leaves||0)+(isStrict(a)&&!a.leftWhileLive?1:0), /* leaving may already have been counted as the page closed */
+     n:fr.reduce((m,r)=>Math.max(m,r.n),(a.n||0)-1)+1,count:fr.length,nextCap:Math.min(a.nextCap||0,a.focus||0),onBreak:false,leftWhileLive:false};
+  $('resume').hidden=true;$('label').value=A.label||'';$('pauseBtn').textContent='Take a break';$('hudState').textContent='Locked in';
+  saveA();setMsg('');showMode('live');startTick();
+  toast(gap>=60?`Session resumed. The ${dur(gap)} the app was closed didn't count.`:'Session resumed.');
+}
+
 /* unfinished session after a crash or reload */
 (function checkResume(){
   let a=null;try{a=JSON.parse(localStorage.getItem(AKEY)||'null')}catch(e){}
   if(!a||!a.id)return;
-  $('resume').hidden=false;$('resumeTxt').textContent=`You have an unfinished session: ${dur(a.focus)} locked in${a.label?` on ${a.label}`:''}, started ${fmtDate(a.startedAt)} ${fmtTime(a.startedAt)}.`;
+  $('resume').hidden=false;$('ctlIdle').hidden=true;$('idle').hidden=true;
+  $('resumeTxt').textContent=`You have an unfinished session: ${dur(a.focus)} locked in${a.label?` on ${a.label}`:''}, started ${fmtDate(a.startedAt)} ${fmtTime(a.startedAt)}.`;
+  $('resumeGo').onclick=()=>resumeSession(a);
   $('resumeFinish').onclick=()=>finishSession(a);
-  $('resumeDrop').onclick=async()=>{await dropFrames(a.id);localStorage.removeItem(AKEY);$('resume').hidden=true};
+  $('resumeDrop').onclick=async()=>{
+    const b=$('resumeDrop');if(!b.dataset.arm){b.dataset.arm='1';b.textContent='Tap again to delete this session';return}
+    await dropFrames(a.id);localStorage.removeItem(AKEY);$('resume').hidden=true;showMode('idle');
+  };
 })();
 
 /* ---------- clip building ---------- */
@@ -661,7 +686,7 @@ addEventListener('online',()=>sync());
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!A)sync()});
 setInterval(()=>{if(!document.hidden&&!A&&now()-lastSync>120000)sync()},30000);
 
-showMode('idle');loadSessions();
+showMode('idle');if(!$('resume').hidden){$('ctlIdle').hidden=true;$('idle').hidden=true}loadSessions();
 if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
 }
 </script>
